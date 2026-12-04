@@ -3,15 +3,24 @@
 process:
   nginx:
     running: true
+  backend:
+    running: true
 file:
   /app/bin/backend:
     exists: true
     mode: "0755"
   /usr/share/nginx/html/index.html:
     exists: true
+  /app/data/settings.json:
+    exists: true
 port:
   tcp:8080:
     listening: true
+http:
+  # served by nginx and proxied to the backend
+  http://localhost:8080/api/server/version:
+    status: 200
+    timeout: 5000
 user:
   nginx:
     exists: true
