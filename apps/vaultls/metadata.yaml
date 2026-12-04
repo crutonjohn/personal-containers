@@ -8,3 +8,9 @@ channels:
     tests:
       enabled: true
       type: web
+      # Mirror a hardened Kubernetes deployment: read-only rootfs, writable /tmp.
+      # The API secret is a throwaway test value (32 bytes, not secret).
+      args: >-
+        --read-only --tmpfs /tmp
+        -e VAULTLS_API_SECRET=dmF1bHRscy1jaS1nb3NzLXRlc3Qta2V5LTAwMDAwMDA=
+        -e VAULTLS_URL=http://localhost:8080/

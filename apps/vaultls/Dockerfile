@@ -65,10 +65,14 @@ USER ${VAULTLS_UID}:${VAULTLS_GID}
 # Non-privileged ports
 EXPOSE 8080 8277
 
-# Volume for persistent data
+# Volume for persistent data. Like upstream, the backend uses paths relative
+# to its working directory (settings.json, database.db3, ca/, crl/, krl/).
 VOLUME ["/app/data"]
+WORKDIR /app/data
 
-ENTRYPOINT ["/sbin/tini", "--"]
+# -g: forward signals to the whole process group (backend + nginx)
+ENTRYPOINT ["/sbin/tini", "-g", "--"]
+STOPSIGNAL SIGTERM
 CMD ["/entrypoint.sh"]
 
 LABEL org.opencontainers.image.source="https://github.com/7ritn/VaulTLS"

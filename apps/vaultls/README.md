@@ -31,3 +31,12 @@ Rootless, security-hardened build of [VaulTLS](https://github.com/7ritn/VaulTLS)
 ### Volumes
 
 - `/app/data` - Persistent data (database, CA certs, CRLs)
+
+### Kubernetes / read-only root filesystem
+
+The image runs with `readOnlyRootFilesystem: true`. Two paths must be writable:
+
+- `/app/data` - persistent volume (the backend's working directory; holds `settings.json`, `database.db3`, `ca/`, `crl/`, `krl/`)
+- `/tmp` - an `emptyDir` (nginx temp/pid files, backend temp files)
+
+If either the backend or nginx exits, the container exits non-zero so it gets restarted.
