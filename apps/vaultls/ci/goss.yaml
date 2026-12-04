@@ -1,0 +1,19 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/goss-org/goss/master/docs/schema.yaml
+process:
+  nginx:
+    running: true
+file:
+  /app/bin/backend:
+    exists: true
+    mode: "0755"
+  /usr/share/nginx/html/index.html:
+    exists: true
+port:
+  tcp:8080:
+    listening: true
+user:
+  nginx:
+    exists: true
+    uid: 101
+    gid: 101
