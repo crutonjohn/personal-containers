@@ -11,6 +11,8 @@
     tests: {
         enabled: bool
         type?:   =~"^(cli|web)$"
+        // extra `docker run` args for the goss test, e.g. "--read-only -e FOO=bar"
+        args?: string
     }
 }
 

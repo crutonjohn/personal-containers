@@ -113,6 +113,7 @@ def build_app(app, force):
                 "dockerfile": dockerfile,
                 "goss_config": goss_config,
                 "goss_args": "tail -f /dev/null" if tests.get("type", "web") == "cli" else "",
+                "goss_run_args": tests.get("args", ""),
                 "tests_enabled": bool(tests.get("enabled", False)),
             })
     return images, builds
