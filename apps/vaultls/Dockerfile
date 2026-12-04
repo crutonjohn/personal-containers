@@ -16,11 +16,11 @@ WORKDIR /app/frontend
 RUN npm ci && npm run build
 
 # Stage 2: Build the Rust backend binary
-FROM docker.io/rust:1.87-alpine AS backend-builder
+FROM docker.io/rust:1.100-alpine AS backend-builder
 
 ARG VERSION
 
-RUN apk add --no-cache musl-dev git
+RUN apk add --no-cache musl-dev git openssl-dev openssl-libs-static pkgconf
 
 WORKDIR /app
 RUN git clone --branch v${VERSION} --depth 1 https://github.com/7ritn/VaulTLS.git .
