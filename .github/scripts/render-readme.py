@@ -1,6 +1,5 @@
 import os
 import json
-import requests
 import yaml
 
 from jinja2 import Environment, PackageLoader, select_autoescape

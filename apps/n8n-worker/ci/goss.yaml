@@ -1,8 +1,12 @@
 ---
 # yaml-language-server: $schema=https://raw.githubusercontent.com/goss-org/goss/master/docs/schema.yaml
 process:
-  node:
+  n8n:
     running: true
+http:
+  http://localhost:5678/healthz:
+    status: 200
+    timeout: 5000
 file:
-  /usr/bin/ffmpeg:
+  /usr/local/bin/ffmpeg:
     exists: true

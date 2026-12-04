@@ -1,0 +1,361 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Build
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+    paths:
+      - "apps/**"
+      - "!apps/**/README.md"
+      - ".github/scripts/**"
+      - ".github/workflows/build.yaml"
+      - "metadata.rules.cue"
+  schedule:
+    - cron: "0 6 * * 1" # Weekly, Monday 06:00 UTC
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: Comma-separated app(s) to build, or "all"
+        type: string
+        default: all
+      force:
+        description: Rebuild even if the upstream version is already published
+        type: boolean
+        default: false
+
+concurrency:
+  # PRs cancel superseded runs; releases queue up behind each other.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  PUSH: ${{ github.event_name != 'pull_request' }}
+
+defaults:
+  run:
+    # explicit `bash` => `bash -eo pipefail` (the implicit default lacks pipefail)
+    shell: bash
+
+jobs:
+  prepare:
+    name: Prepare
+    runs-on: ubuntu-24.04
+    outputs:
+      images: ${{ steps.matrix.outputs.images || '[]' }}
+      builds: ${{ steps.matrix.outputs.builds || '[]' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup CUE
+        uses: cue-lang/setup-cue@v2
+        with:
+          version: latest
+
+      - name: Validate metadata
+        run: |
+          for f in apps/*/metadata.{yaml,json}; do
+            [[ -f "$f" ]] || continue
+            echo "cue vet $f"
+            cue vet --schema '#Spec' "$f" ./metadata.rules.cue
+          done
+
+      - name: Determine apps to build
+        id: apps
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_APPS: ${{ inputs.apps }}
+          INPUT_FORCE: ${{ inputs.force }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          changed_apps() {
+            git diff --name-only "$@" | awk -F/ '$1 == "apps" && NF > 2 { print $2 }' | sort -u | paste -sd,
+          }
+          force=true
+          case "$EVENT" in
+            workflow_dispatch)
+              apps="${INPUT_APPS:-all}"
+              force="${INPUT_FORCE}"
+              ;;
+            schedule)
+              apps=all
+              force=false
+              ;;
+            pull_request)
+              # Changes to the build pipeline itself are tested against every app.
+              if git diff --name-only "${PR_BASE}...HEAD" | grep -qE '^(\.github/(workflows/build\.yaml|scripts/)|metadata\.rules\.cue)'; then
+                apps=all
+              else
+                apps=$(changed_apps "${PR_BASE}...HEAD")
+              fi
+              ;;
+            push)
+              if [[ "$PUSH_BEFORE" =~ ^0+$ ]]; then
+                apps=all
+              else
+                apps=$(changed_apps "$PUSH_BEFORE" "$GITHUB_SHA")
+              fi
+              ;;
+          esac
+          echo "apps=${apps}" | tee -a "$GITHUB_OUTPUT"
+          echo "force=${force}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Setup Python
+        if: steps.apps.outputs.apps != ''
+        uses: actions/setup-python@v7
+        with:
+          python-version: 3.x
+          cache: pip
+
+      - name: Login to GitHub Container Registry
+        if: steps.apps.outputs.apps != ''
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare matrices
+        id: matrix
+        if: steps.apps.outputs.apps != ''
+        env:
+          APPS: ${{ steps.apps.outputs.apps }}
+          FORCE: ${{ steps.apps.outputs.force == 'true' && '--force' || '' }}
+        run: |
+          pip install -r ./.github/scripts/requirements.txt
+          matrices=$(python ./.github/scripts/prepare-matrices.py "$APPS" $FORCE)
+          echo "$matrices" | jq .
+          echo "images=$(jq -c .images <<< "$matrices")" >> "$GITHUB_OUTPUT"
+          echo "builds=$(jq -c .builds <<< "$matrices")" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.build.name }} (${{ matrix.build.arch }})
+    needs: prepare
+    if: needs.prepare.outputs.builds != '[]'
+    runs-on: ${{ matrix.build.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        build: ${{ fromJSON(needs.prepare.outputs.builds) }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.build.name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          # Dockerfiles COPY relative to the repository root
+          context: .
+          file: ${{ matrix.build.dockerfile }}
+          platforms: ${{ matrix.build.platform }}
+          build-args: |
+            VERSION=${{ matrix.build.version }}
+            REVISION=${{ github.sha }}
+            CHANNEL=${{ matrix.build.channel }}
+          labels: |
+            org.opencontainers.image.title=${{ matrix.build.name }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.url=https://${{ env.IMAGE }}
+            org.opencontainers.image.version=${{ matrix.build.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.vendor=${{ github.repository_owner }}
+          # Releases push an untagged per-platform image (tagged later by `merge`);
+          # PRs only load the image into the local daemon for testing.
+          outputs: >-
+            ${{ env.PUSH == 'true'
+              && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE)
+              || format('type=docker,name={0}:testing', env.IMAGE) }}
+          cache-from: type=gha,scope=${{ matrix.build.name }}-${{ matrix.build.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.build.name }}-${{ matrix.build.arch }}
+
+      - name: Install goss
+        if: matrix.build.tests_enabled
+        env:
+          # renovate: datasource=github-releases depName=goss-org/goss
+          GOSS_VERSION: v0.4.10
+        run: |
+          case "$(uname -m)" in
+            x86_64)  arch=x86_64 ;;
+            aarch64) arch=arm64 ;;
+            *) echo "unsupported arch $(uname -m)"; exit 1 ;;
+          esac
+          v="${GOSS_VERSION#v}"
+          base="https://github.com/goss-org/goss/releases/download/${GOSS_VERSION}"
+          cd "$(mktemp -d)"
+          curl -fsSLO "${base}/goss_${v}_linux_${arch}.tar.gz"
+          curl -fsSLO "${base}/goss_${v}_SHA256SUMS"
+          curl -fsSLO "${base}/dgoss"
+          curl -fsSLO "${base}/dgoss.sha256"
+          sha256sum --ignore-missing -c "goss_${v}_SHA256SUMS"
+          sha256sum -c dgoss.sha256
+          tar -xzf "goss_${v}_linux_${arch}.tar.gz" goss
+          sudo install -m 0755 goss dgoss /usr/local/bin/
+          goss --version
+
+      - name: Test
+        if: matrix.build.tests_enabled
+        env:
+          CONTAINER_RUNTIME: docker
+          GOSS_FILE: ${{ matrix.build.goss_config }}
+          GOSS_OPTS: --retry-timeout 60s --sleep 2s --color --format documentation
+          GOSS_SLEEP: 2
+          GOSS_FILES_STRATEGY: cp
+          IMAGE_REF: ${{ env.PUSH == 'true' && format('{0}@{1}', env.IMAGE, steps.build.outputs.digest) || format('{0}:testing', env.IMAGE) }}
+        run: dgoss run "$IMAGE_REF" ${{ matrix.build.goss_args }}
+
+      - name: Export digest
+        if: env.PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        if: env.PUSH == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.build.name }}-linux-${{ matrix.build.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Publish ${{ matrix.image.name }}
+    needs: [prepare, build]
+    # Run even if some builds failed so the other images still publish;
+    # each image checks that all of its own platforms succeeded.
+    if: >-
+      !cancelled()
+      && github.event_name != 'pull_request'
+      && needs.prepare.outputs.images != '[]'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.prepare.outputs.images) }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image.name }}
+      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: digests-${{ matrix.image.name }}-linux-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Ensure all platforms were built
+        env:
+          EXPECTED: ${{ toJSON(matrix.image.platforms) }}
+        run: |
+          expected=$(jq length <<< "$EXPECTED")
+          actual=$(find /tmp/digests -type f 2>/dev/null | wc -l)
+          if [[ "$expected" != "$actual" ]]; then
+            echo "::error::expected $expected platform digests, found $actual"
+            exit 1
+          fi
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push manifest
+        working-directory: /tmp/digests
+        env:
+          TAGS: ${{ toJSON(matrix.image.tags) }}
+        run: |
+          docker buildx imagetools create \
+            $(jq -r --arg image "$IMAGE" '.[] | "-t \($image):\(.)"' <<< "$TAGS") \
+            $(printf "${IMAGE}@sha256:%s " *)
+          docker buildx imagetools inspect "${IMAGE}:${{ matrix.image.version }}"
+
+      - name: Notify Discord
+        if: always() && env.DISCORD_WEBHOOK != ''
+        uses: sarisia/actions-status-discord@v1
+        with:
+          webhook: ${{ env.DISCORD_WEBHOOK }}
+          status: ${{ job.status }}
+          title: ${{ matrix.image.name }} (${{ matrix.image.version }})
+          username: GitHub Actions
+
+  render-readme:
+    name: Render README
+    needs: [prepare, merge]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success'
+      && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Generate token
+        uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: 3.x
+          cache: pip
+
+      - name: Render and commit README
+        run: |
+          pip install -r ./.github/scripts/requirements.txt
+          python ./.github/scripts/render-readme.py
+          if git diff --quiet README.md; then
+            echo "README.md unchanged"
+            exit 0
+          fi
+          git config user.name "chaplain-grimaldus[bot]"
+          git config user.email "881545+chaplain-grimaldus[bot]@users.noreply.github.com"
+          git commit -am "chore: render README.md"
+          git push
+
+  # Single status check for the whole pipeline (handy as a required check).
+  status:
+    name: Build status
+    needs: [prepare, build, merge]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check results
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: |
+          echo "One or more jobs failed: ${{ toJSON(needs.*.result) }}"
+          exit 1

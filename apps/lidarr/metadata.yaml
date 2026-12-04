@@ -2,9 +2,9 @@
 app: lidarr
 semver: true
 channels:
-  - name: plugins
+  - name: master
     platforms: ["linux/amd64", "linux/arm64"]
-    stable: false
+    stable: true
     tests:
       enabled: true
       type: web
