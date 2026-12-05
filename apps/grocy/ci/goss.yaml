@@ -12,7 +12,7 @@ process:
 file:
   /app/www/public/index.php:
     exists: true
-    mode: "0644"
+    mode: "0664"
   /config/data/config.php:
     exists: true
   /entrypoint.sh:
