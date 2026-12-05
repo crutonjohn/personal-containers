@@ -6,7 +6,7 @@ A hardened, rootless container image for [Grocy](https://grocy.info/) - an ERP s
 
 - **Rootless**: Runs as non-root user (UID 1000) by default
 - **Read-only rootfs compatible**: Only `/config` and `/tmp` need to be writable
-- **Alpine 3.21**: Stable base with PHP 8.4 + SQLite 3.48
+- **Always latest Grocy**: Alpine 3.23 base with PHP 8.5 + SQLite 3.53
 - **No s6-overlay**: Simple process supervision with tini
 
 ## Usage
@@ -124,14 +124,14 @@ The `/config` directory structure:
 
 After upgrading the container image, visit the root URL (`/`) to trigger any necessary database migrations. See the [Grocy upgrade documentation](https://github.com/grocy/grocy#how-to-update) for details.
 
-## Version Pinning
+## Versioning
 
-This image uses **Grocy 4.4.2** because:
-- Grocy 4.6.0+ requires PHP 8.5 (not yet in stable Alpine)
-- Grocy 4.7.x + SQLite 3.54.1 has a [known compatibility bug](https://github.com/grocy/grocy/issues/3010)
-- Grocy 4.5.0 has a broken yarn.lock with missing git refs
+This image tracks the **latest Grocy release** (`ci/latest.sh`). Known upstream constraints are handled in the Dockerfile:
+- Grocy 4.6.0+ requires PHP 8.5: the image is built on Alpine 3.23 (`php85`). Composer enforces Grocy's PHP constraint at build time.
+- SQLite 3.54.1 breaks Grocy 4.7.x ([grocy/grocy#3010](https://github.com/grocy/grocy/issues/3010)): Alpine 3.23 ships SQLite 3.53.x. A build-time guard (`SQLITE_BLOCKLIST` build arg) fails the build if a known-bad SQLite is linked into PHP.
+- Grocy's own `PrerequisiteChecker` runs at build time, so a PHP version, extension, or SQLite mismatch fails the build instead of shipping a broken image.
 
-The combination of Alpine 3.21 + PHP 8.4 + SQLite 3.48 + Grocy 4.4.2 provides a stable, working stack.
+The base and PHP flavor can be overridden with the `ALPINE_VERSION` and `PHP` build args (e.g. `PHP=php86`).
 
 ## Differences from linuxserver/grocy
 
@@ -142,7 +142,7 @@ The combination of Alpine 3.21 + PHP 8.4 + SQLite 3.48 + Grocy 4.4.2 provides a 
 | Port | 80 | 8080 |
 | PUID/PGID support | Yes | No (use `--user`) |
 | Read-only rootfs | No | Yes (with /tmp tmpfs) |
-| Grocy version | Latest (4.7.x) | 4.4.2 (stability) |
+| Grocy version | Latest | Latest |
 
 ## Troubleshooting
 
@@ -161,7 +161,7 @@ This usually indicates concurrent access issues. Ensure only one container insta
 
 Check that all required extensions are loaded:
 ```bash
-docker exec grocy php84 -m
+docker exec grocy php -m
 ```
 
 ## Links

@@ -5,7 +5,7 @@
 process:
   nginx:
     running: true
-  php-fpm84:
+  php-fpm:
     running: true
 
 # File existence checks
@@ -51,7 +51,7 @@ group:
 # Command checks - verify PHP extensions are loaded
 command:
   php-extensions:
-    exec: "php84 -m"
+    exec: "php -m"
     exit-status: 0
     stdout:
       - "gd"

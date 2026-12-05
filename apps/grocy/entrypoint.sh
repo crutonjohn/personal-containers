@@ -34,7 +34,7 @@ if [ ! -L "/config/data/viewcache" ]; then
 fi
 
 echo "Starting php-fpm..."
-PHP_INI_SCAN_DIR=/tmp/php:/etc/php84/conf.d php-fpm84 -F &
+PHP_INI_SCAN_DIR=/tmp/php:/etc/php/conf.d php-fpm -F &
 phpfpm_pid=$!
 
 echo "Starting nginx..."
