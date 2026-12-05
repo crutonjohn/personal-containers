@@ -115,8 +115,14 @@ RUN mkdir -p \
 # Copy grocy application from builder
 COPY --from=builder --chown=${GROCY_UID}:${GROCY_GID} /build /app/www
 
-# Copy default plugins for initialization
-RUN cp -R /app/www/data/plugins/* /defaults/plugins/ 2>/dev/null || true
+# Copy default plugins and config template for initialization
+RUN cp -R /app/www/data/plugins/* /defaults/plugins/ 2>/dev/null || true \
+    && cp /app/www/config-dist.php /defaults/config-dist.php
+
+# Replace data directory with symlink to /config/data (for read-only rootfs support)
+# Grocy expects data at /app/www/data, we symlink to the persistent volume
+RUN rm -rf /app/www/data \
+    && ln -sf /config/data /app/www/data
 
 # Copy configuration files
 COPY --chown=${GROCY_UID}:${GROCY_GID} ./apps/grocy/nginx.conf /etc/nginx/nginx.conf

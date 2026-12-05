@@ -16,7 +16,7 @@ mkdir -p /config/data /config/viewcache
 # Copy default config if not present
 if [ ! -f "/config/data/config.php" ]; then
     echo "Initializing grocy configuration..."
-    cp /app/www/config-dist.php /config/data/config.php
+    cp /defaults/config-dist.php /config/data/config.php
 fi
 
 # Copy default plugins if not present
@@ -26,20 +26,11 @@ if [ ! -d "/config/data/plugins" ] || [ -z "$(ls -A /config/data/plugins 2>/dev/
     cp -R /defaults/plugins/* /config/data/plugins/ 2>/dev/null || true
 fi
 
-# Create symlink for data directory if needed
-# Grocy expects data at /app/www/data, we symlink to /config/data
-if [ ! -L "/app/www/data" ]; then
-    # Data dir exists from build, back it up and symlink
-    if [ -d "/app/www/data" ] && [ ! -L "/app/www/data" ]; then
-        rm -rf /app/www/data
-    fi
-    ln -sf /config/data /app/www/data
-fi
-
-# Create symlink for viewcache
-if [ ! -L "/app/www/data/viewcache" ]; then
-    rm -rf /app/www/data/viewcache 2>/dev/null || true
-    ln -sf /config/viewcache /app/www/data/viewcache
+# Create viewcache symlink in data directory
+# (data dir is already symlinked to /config/data at build time)
+if [ ! -L "/config/data/viewcache" ]; then
+    rm -rf /config/data/viewcache 2>/dev/null || true
+    ln -sf /config/viewcache /config/data/viewcache
 fi
 
 echo "Starting php-fpm..."
