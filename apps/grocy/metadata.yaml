@@ -1,0 +1,15 @@
+---
+app: grocy
+semver: true
+channels:
+  - name: latest
+    platforms: ["linux/amd64", "linux/arm64"]
+    stable: true
+    tests:
+      enabled: true
+      type: web
+      # Test with read-only rootfs and writable /tmp (mirrors hardened k8s deployment)
+      args: >-
+        --read-only
+        --tmpfs /tmp
+        -e TZ=UTC

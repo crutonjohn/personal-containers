@@ -1,0 +1,61 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/goss-org/goss/master/docs/schema.yaml
+
+# Process checks
+process:
+  nginx:
+    running: true
+  php-fpm84:
+    running: true
+
+# File existence checks
+file:
+  /app/www/public/index.php:
+    exists: true
+    mode: "0664"
+  /config/data/config.php:
+    exists: true
+  /entrypoint.sh:
+    exists: true
+    mode: "0755"
+
+# Port checks
+port:
+  tcp:8080:
+    listening: true
+  tcp:9000:
+    listening: true
+    ip: 127.0.0.1
+
+# HTTP endpoint checks
+http:
+  http://localhost:8080/:
+    status: 200
+    timeout: 10000
+    body:
+      - "grocy"
+
+# User checks
+user:
+  grocy:
+    exists: true
+    uid: 1000
+    gid: 1000
+
+# Group checks
+group:
+  grocy:
+    exists: true
+    gid: 1000
+
+# Command checks - verify PHP extensions are loaded
+command:
+  php-extensions:
+    exec: "php84 -m"
+    exit-status: 0
+    stdout:
+      - "gd"
+      - "intl"
+      - "pdo_sqlite"
+      - "tokenizer"
+      - "ldap"
