@@ -1,8 +1,8 @@
 #!/bin/sh
 set -e
 
-# Ensure runtime directories exist
-mkdir -p /tmp/nginx/client_body /tmp/nginx/proxy /tmp/nginx/fastcgi
+# Ensure runtime directories exist (for read-only rootfs)
+mkdir -p /tmp/nginx/client_body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi
 mkdir -p /tmp/php
 
 # Set timezone for PHP (default to UTC if not set)
